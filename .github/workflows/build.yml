@@ -35,13 +35,15 @@ jobs:
           sha=$(git ls-remote https://git.dark.fi/darkrenaissance/darkfi.git refs/heads/master | cut -f1)
           [ -n "$sha" ] || sha=$(git ls-remote https://github.com/darkrenaissance/darkfi.git refs/heads/master | cut -f1)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          if [ "$sha" != "$(cat build/COMMIT 2> /dev/null)" ] || [ "$FORCE" = true ]; then
+          if [ "$sha $(cat darkirc.pick)" != "$(cat build/COMMIT 2> /dev/null)" ] || [ "$FORCE" = true ]; then
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build
         if: steps.upstream.outputs.new == 'true'
-        run: scripts/build.sh "${{ steps.upstream.outputs.sha }}" out
+        env:
+          PICK_REPO: https://github.com/AnmolBansalDEV/darkfi.git
+        run: PICK=$(cat darkirc.pick) scripts/build.sh "${{ steps.upstream.outputs.sha }}" out
 
       - name: Smoke test
         if: steps.upstream.outputs.new == 'true'
@@ -58,9 +60,9 @@ jobs:
             gh release create darkirc-latest --title darkirc-latest --notes ""
           gh release upload darkirc-latest out/darkirc out/darkirc-clearnet.toml --clobber
           gh release upload darkirc-latest out/darkirc.sha256 --clobber
-          gh release edit darkirc-latest --notes "darkirc built from darkrenaissance/darkfi $SHA"
+          gh release edit darkirc-latest --notes "darkirc built from darkrenaissance/darkfi $SHA with AnmolBansalDEV/darkfi $(cat darkirc.pick)"
           mkdir -p build
-          echo "$SHA" > build/COMMIT
+          echo "$SHA $(cat darkirc.pick)" > build/COMMIT
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add build/COMMIT

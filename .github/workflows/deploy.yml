@@ -2,6 +2,10 @@ name: deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      serial:
+        description: Nodes to deploy at once
+        default: "2"
 
 permissions:
   contents: write
@@ -73,8 +77,11 @@ jobs:
           ansible-playbook -i hosts -u root restore.yml
 
       - name: Deploy
+        env:
+          SERIAL: ${{ inputs.serial }}
         run: |
-          ansible-playbook -i hosts -u root kit/contrib/deploy/darkirc.yml -e "darkirc_bin=$PWD/out/darkirc"
+          ansible-playbook -i hosts -u root kit/contrib/deploy/darkirc.yml -e "darkirc_bin=$PWD/out/darkirc" \
+            -e "darkirc_serial=$SERIAL" -e darkirc_sync_timeout=3600
           ansible-playbook -i hosts -u root updater/updater.yml
 
       - name: Back up onion keys

@@ -6,5 +6,5 @@ After=network-online.target
 [Service]
 Type=oneshot
 Environment=DARKIRC_RELEASE=https://github.com/AnmolBansalDEV/darkfi-nodes/releases/download/darkirc-latest
-Environment=DARKIRC_SYNC_TIMEOUT=1800
+Environment=DARKIRC_SYNC_TIMEOUT=3600
 ExecStart=/usr/local/sbin/darkirc-update

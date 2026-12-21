@@ -21,7 +21,10 @@ pinned in `kit.ref`. One node also runs the testnet faucet bot.
   at `faucet.ref`.
 - `updater/`: a daily timer on each node that installs the
   `darkirc-latest` release and rolls back if the node doesn't sync
-  within 30 minutes.
+  within 60 minutes.
+- `darkirc.pick`: a commit from our fork applied on top of darkfi master
+  when building darkirc. It makes syncing faster. Empty the file once
+  it's merged upstream.
 - `build/COMMIT`, `build/DRK`: the commits of the current releases.
 - `drk.ref`: the drk commit the faucet runs.
 
@@ -29,8 +32,8 @@ pinned in `kit.ref`. One node also runs the testnet faucet bot.
 
 - `build`: every Monday, builds darkirc from darkfi master in Debian
   12, checks that it runs and syncs on Debian 12 and 13, and
-  publishes it as the `darkirc-latest` release. Skipped when master
-  hasn't moved. Also builds drk at `drk.ref` as `drk-latest` when
+  publishes it as the `darkirc-latest` release. Skipped when neither
+  master nor `darkirc.pick` has changed. Also builds drk at `drk.ref` as `drk-latest` when
   `drk.ref` changes.
 - `deploy` (manual): applies `fleet/`, commits the state and
   `hosts`, restores onion keys, installs darkirc, the config and the
@@ -41,6 +44,8 @@ pinned in `kit.ref`. One node also runs the testnet faucet bot.
 
 Nodes pick up new releases on their own within a day, at a random
 time each. Run `deploy` after changing regions or the config.
+It updates two nodes at a time. Set `serial` higher when adding many
+new nodes.
 
 ## Secrets
 
