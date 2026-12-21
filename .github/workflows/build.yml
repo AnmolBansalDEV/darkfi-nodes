@@ -1,0 +1,116 @@
+name: build
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if upstream has not moved
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find upstream master
+        id: upstream
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          sha=$(git ls-remote https://git.dark.fi/darkrenaissance/darkfi.git refs/heads/master | cut -f1)
+          [ -n "$sha" ] || sha=$(git ls-remote https://github.com/darkrenaissance/darkfi.git refs/heads/master | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [ "$sha" != "$(cat build/COMMIT 2> /dev/null)" ] || [ "$FORCE" = true ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.upstream.outputs.new == 'true'
+        run: scripts/build.sh "${{ steps.upstream.outputs.sha }}" out
+
+      - name: Smoke test
+        if: steps.upstream.outputs.new == 'true'
+        run: scripts/smoke.sh out
+
+      - name: Publish
+        if: steps.upstream.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.upstream.outputs.sha }}
+        run: |
+          (cd out && sha256sum darkirc > darkirc.sha256)
+          gh release view darkirc-latest > /dev/null 2>&1 ||
+            gh release create darkirc-latest --title darkirc-latest --notes ""
+          gh release upload darkirc-latest out/darkirc out/darkirc-clearnet.toml --clobber
+          gh release upload darkirc-latest out/darkirc.sha256 --clobber
+          gh release edit darkirc-latest --notes "darkirc built from darkrenaissance/darkfi $SHA"
+          mkdir -p build
+          echo "$SHA" > build/COMMIT
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/COMMIT
+          git commit -m "build: darkirc ${SHA:0:9}"
+          scripts/push.sh
+
+  drk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    needs: build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check drk.ref
+        id: ref
+        run: |
+          git pull -q --rebase
+          if [ "$(cat drk.ref)" != "$(cat build/DRK 2> /dev/null)" ]; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.ref.outputs.new == 'true'
+        run: scripts/build.sh "$(cat drk.ref)" out drk https://github.com/AnmolBansalDEV/darkfi.git
+
+      - name: Smoke test
+        if: steps.ref.outputs.new == 'true'
+        run: |
+          docker run --rm -v "$PWD/out:/b:ro" debian:13 sh -euc '
+          apt-get update -qq
+          apt-get install -y -qq libasound2t64 libsqlite3-0 > /dev/null
+          ! ldd /b/drk | grep "not found"
+          /b/drk --version
+          '
+
+      - name: Publish
+        if: steps.ref.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=$(cat drk.ref)
+          (cd out && sha256sum drk > drk.sha256)
+          gh release view drk-latest > /dev/null 2>&1 ||
+            gh release create drk-latest --title drk-latest --notes ""
+          gh release upload drk-latest out/drk out/drk.sha256 --clobber
+          gh release edit drk-latest --notes "drk built from AnmolBansalDEV/darkfi $ref"
+          mkdir -p build
+          echo "$ref" > build/DRK
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add build/DRK
+          git commit -m "build: drk ${ref:0:9}"
+          scripts/push.sh

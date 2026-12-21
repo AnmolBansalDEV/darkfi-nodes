@@ -1,0 +1,10 @@
+[Unit]
+Description=Update darkirc from the darkirc-latest release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=DARKIRC_RELEASE=https://github.com/AnmolBansalDEV/darkfi-nodes/releases/download/darkirc-latest
+Environment=DARKIRC_SYNC_TIMEOUT=1800
+ExecStart=/usr/local/sbin/darkirc-update

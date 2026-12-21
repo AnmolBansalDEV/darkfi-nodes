@@ -1,0 +1,5 @@
+kit/
+out/
+fleet/.terraform/
+fleet/*.backup
+secrets/

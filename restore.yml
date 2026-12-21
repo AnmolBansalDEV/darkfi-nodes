@@ -1,0 +1,58 @@
+- name: Restore onion keys
+  hosts: darkirc
+  become: true
+  gather_facts: false
+  vars:
+    onion_files:
+      - hostname
+      - hs_ed25519_public_key
+      - hs_ed25519_secret_key
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Find the onion backup
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/secrets/onion/{{ ansible_facts.hostname }}/hs_ed25519_secret_key"
+      delegate_to: localhost
+      become: false
+      register: onion_backup
+
+    - name: Install tor
+      ansible.builtin.apt:
+        name: tor
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+      when: onion_backup.stat.exists
+
+    - name: Create the onion directory
+      ansible.builtin.file:
+        path: /var/lib/tor/darkfi_darkirc
+        state: directory
+        owner: debian-tor
+        group: debian-tor
+        mode: "0700"
+      when: onion_backup.stat.exists
+
+    - name: Restore the onion keys
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/secrets/onion/{{ ansible_facts.hostname }}/{{ item }}"
+        dest: /var/lib/tor/darkfi_darkirc/{{ item }}
+        owner: debian-tor
+        group: debian-tor
+        mode: "0600"
+      loop: "{{ onion_files }}"
+      no_log: true
+      when: onion_backup.stat.exists
+      notify: Restart tor
+
+  handlers:
+    - name: Restart tor
+      ansible.builtin.systemd_service:
+        name: tor@default
+        state: restarted

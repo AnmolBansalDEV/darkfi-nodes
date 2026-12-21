@@ -1,0 +1,15 @@
+[Unit]
+Description=darkirc faucet bot
+Wants=darkirc.service
+After=darkirc.service
+
+[Service]
+User=faucet
+WorkingDirectory=/var/lib/faucet
+ExecStart=/usr/bin/python3 /var/lib/faucet/faucetbot.py
+Restart=always
+RestartSec=10
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

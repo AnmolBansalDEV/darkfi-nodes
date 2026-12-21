@@ -1,0 +1,89 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fleet
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: fleet
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VULTR_API_KEY: ${{ secrets.VULTR_API_KEY }}
+      STATE_PASSPHRASE: ${{ secrets.STATE_PASSPHRASE }}
+      TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
+      ANSIBLE_HOST_KEY_CHECKING: "False"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools
+        run: |
+          scripts/kit.sh
+          scripts/tofu.sh
+          pipx install ansible-core==2.21.7
+
+      - name: Apply
+        run: |
+          tofu -chdir=fleet init -input=false
+          tofu -chdir=fleet apply -input=false -auto-approve
+
+      - name: Save state
+        if: always()
+        run: |
+          inventory=0
+          scripts/inventory.sh || inventory=$?
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add fleet/terraform.tfstate fleet/.terraform.lock.hcl hosts
+          git diff --cached --quiet || { git commit -m "fleet: update state"; scripts/push.sh; }
+          exit "$inventory"
+
+      - name: Get binaries
+        run: |
+          gh release download darkirc-latest -D out \
+            -p darkirc -p darkirc.sha256 -p darkirc-clearnet.toml
+          gh release download drk-latest -D out -p drk -p drk.sha256
+          (cd out && sha256sum -c darkirc.sha256 drk.sha256)
+          cp out/darkirc-clearnet.toml kit/bin/darkirc/config/
+
+      - name: Set up SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+      - name: Restore secrets
+        id: restore
+        run: |
+          scripts/secrets.sh decrypt
+          ansible-playbook -i hosts -u root restore.yml
+
+      - name: Deploy
+        run: |
+          ansible-playbook -i hosts -u root kit/contrib/deploy/darkirc.yml -e "darkirc_bin=$PWD/out/darkirc"
+          ansible-playbook -i hosts -u root updater/updater.yml
+
+      - name: Back up onion keys
+        if: always() && steps.restore.outcome == 'success'
+        run: |
+          ansible-playbook -i hosts -u root backup.yml
+          scripts/secrets.sh encrypt
+          [ ! -d onion ] || git add onion
+          git diff --cached --quiet || { git commit -m "onion: back up keys"; scripts/push.sh; }
+
+      - name: Deploy the faucet
+        run: ansible-playbook -i hosts -u root faucet.yml

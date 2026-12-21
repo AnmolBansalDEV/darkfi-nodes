@@ -1,0 +1,120 @@
+- name: Find the faucet node
+  hosts: darkirc
+  tasks:
+    - name: Group by hostname
+      ansible.builtin.group_by:
+        key: "{{ ansible_facts.hostname | replace('-', '_') }}"
+      changed_when: false
+
+- name: Deploy the faucet bot
+  hosts: darkirc_fra
+  become: true
+  tasks:
+    - name: Install the drk libraries
+      ansible.builtin.apt:
+        name:
+          - libasound2t64
+          - libsqlite3-0
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the faucet user
+      ansible.builtin.user:
+        name: faucet
+        system: true
+        home: /var/lib/faucet
+        shell: /usr/sbin/nologin
+
+    - name: Install drk
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/out/drk"
+        dest: /usr/local/bin/drk
+        mode: "0755"
+        validate: "%s --version"
+      notify: Restart faucetbot
+
+    - name: Find the wallet
+      ansible.builtin.stat:
+        path: /var/lib/faucet/wallet/wallet.db
+      register: faucet_wallet
+
+    - name: Restore the wallet
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/secrets/faucet-wallet.tar.gz"
+        dest: /var/lib/faucet
+        owner: faucet
+        group: faucet
+      no_log: true
+      when: not faucet_wallet.stat.exists
+
+    - name: Install the drk config
+      ansible.builtin.copy:
+        content: |
+          network = "testnet"
+
+          [network_config."testnet"]
+          cache_path = "/var/lib/faucet/wallet/cache"
+          wallet_path = "/var/lib/faucet/wallet/wallet.db"
+          wallet_pass = {{ lookup('file', playbook_dir ~ '/secrets/faucet-wallet-pass') | to_json }}
+          endpoint = "tcp+tls://node1.testnet.dark.fi:18345"
+          history_path = "/var/lib/faucet/wallet/history.txt"
+        dest: /var/lib/faucet/drk.toml
+        owner: faucet
+        group: faucet
+        mode: "0600"
+      no_log: true
+      notify: Restart faucetbot
+
+    - name: Check the faucet address
+      ansible.builtin.command: runuser -u faucet -- /usr/local/bin/drk -c /var/lib/faucet/drk.toml wallet address
+      register: faucet_address
+      until: faucet_address.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+      failed_when: faucet_address.rc != 0 or faucet_address.stdout != lookup('file', playbook_dir ~ '/faucet/address')
+
+    - name: Check the bot settings
+      ansible.builtin.assert:
+        that:
+          - lookup('file', playbook_dir ~ '/kit/faucetbot.py') is search('(?m)^DRK = ')
+          - lookup('file', playbook_dir ~ '/kit/faucetbot.py') is search('(?m)^STATE = ')
+        fail_msg: faucetbot.py has no DRK and STATE settings to replace
+
+    - name: Install the bot
+      ansible.builtin.copy:
+        content: >
+          {{ lookup('file', playbook_dir ~ '/kit/faucetbot.py')
+          | regex_replace('(?m)^DRK = .*$', 'DRK = ["/usr/local/bin/drk", "-c", "/var/lib/faucet/drk.toml"]')
+          | regex_replace('(?m)^STATE = .*$', 'STATE = "/var/lib/faucet/wallet/faucetbot.json"') }}
+        dest: /var/lib/faucet/faucetbot.py
+        mode: "0644"
+      notify: Restart faucetbot
+
+    - name: Install the service
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/faucet/faucetbot.service"
+        dest: /etc/systemd/system/faucetbot.service
+        mode: "0644"
+      notify: Restart faucetbot
+
+    - name: Enable the bot
+      ansible.builtin.systemd_service:
+        name: faucetbot
+        enabled: true
+        daemon_reload: true
+
+    - name: Apply changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start the bot
+      ansible.builtin.systemd_service:
+        name: faucetbot
+        state: started
+
+  handlers:
+    - name: Restart faucetbot
+      ansible.builtin.systemd_service:
+        name: faucetbot
+        state: restarted

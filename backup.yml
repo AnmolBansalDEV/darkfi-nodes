@@ -1,0 +1,17 @@
+- name: Fetch onion keys
+  hosts: darkirc
+  become: true
+  vars:
+    onion_files:
+      - hostname
+      - hs_ed25519_public_key
+      - hs_ed25519_secret_key
+  tasks:
+    - name: Fetch the onion keys
+      ansible.builtin.fetch:
+        src: /var/lib/tor/darkfi_darkirc/{{ item }}
+        dest: "{{ playbook_dir }}/secrets/fetched/onion/{{ ansible_facts.hostname }}/{{ item }}"
+        flat: true
+        fail_on_missing: false
+      loop: "{{ onion_files }}"
+      no_log: true

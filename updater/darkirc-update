@@ -1,0 +1,46 @@
+#!/bin/sh
+set -eu
+bin=/usr/local/bin/darkirc
+state=/var/lib/darkirc-update
+mkdir -p "$state"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+chmod 755 "$tmp"
+
+curl -fsSL -o "$tmp/darkirc.sha256" "$DARKIRC_RELEASE/darkirc.sha256"
+want=$(cut -d' ' -f1 "$tmp/darkirc.sha256")
+have=$(sha256sum "$bin" | cut -d' ' -f1)
+[ "$want" != "$have" ] || exit 0
+if grep -qx "$want" "$state/bad" 2> /dev/null; then
+    echo "skipping $want, it failed before"
+    exit 0
+fi
+
+curl -fsSL -o "$tmp/darkirc" "$DARKIRC_RELEASE/darkirc"
+if ! echo "$want  $tmp/darkirc" | sha256sum -c --quiet; then
+    echo "checksum mismatch, retrying next run"
+    exit 0
+fi
+chmod 755 "$tmp/darkirc"
+if ! runuser -u darkirc -- "$tmp/darkirc" --version; then
+    echo "$want" >> "$state/bad"
+    echo "new binary does not run, keeping $have"
+    exit 1
+fi
+
+cp "$bin" "$state/darkirc.prev"
+install -m 755 "$tmp/darkirc" "$bin"
+systemctl restart darkirc
+id=$(systemctl show -p InvocationID --value darkirc)
+if timeout "$DARKIRC_SYNC_TIMEOUT" sh -c 'until journalctl -a -u darkirc _SYSTEMD_INVOCATION_ID="$0" |
+    grep -q "Event DAG synced successfully"; do sleep 10; done' "$id"; then
+    echo "$id" > /var/lib/darkirc/synced
+    echo "updated to $want"
+    exit 0
+fi
+
+echo "$want" >> "$state/bad"
+install -m 755 "$state/darkirc.prev" "$bin"
+systemctl restart darkirc
+echo "$want did not sync, rolled back to $have"
+exit 1
